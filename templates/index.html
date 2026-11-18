@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Fridge</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; }
+
+    body {
+      font: 14px/1.45 system-ui, sans-serif;
+      background: #0f1117;
+      color: #e4e6ed;
+      max-width: 560px;
+      margin: 0 auto;
+      padding: 2em 16px 4em;
+    }
+
+    h1 { font-size: 17px; font-weight: 600; margin-bottom: 14px; }
+
+    #add {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 12px;
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 8px;
+      background: #1a1d27;
+      margin-bottom: 16px;
+    }
+    #add input {
+      font: inherit;
+      padding: 7px 10px;
+      border: 1px solid rgba(255,255,255,0.15);
+      border-radius: 6px;
+      background: #0f1117;
+      color: #e4e6ed;
+    }
+    #name { flex: 1; min-width: 180px; }
+    #add button {
+      font: inherit;
+      padding: 7px 16px;
+      border: none;
+      border-radius: 6px;
+      background: #4a6df0;
+      color: #fff;
+      cursor: pointer;
+    }
+    #add button:hover { background: #5b7cf5; }
+
+    .banner {
+      padding: 10px 14px;
+      border: 1px solid #d33;
+      background: rgba(210,40,40,0.12);
+      color: #ff9090;
+      border-radius: 6px;
+      margin-bottom: 12px;
+    }
+    .hidden { display: none; }
+
+    .item {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      padding: 9px 4px;
+      border-bottom: 1px solid rgba(255,255,255,0.06);
+    }
+    .item .n { color: #fff; }
+    .item .meta { color: #8b8fa3; font-size: 12px; }
+    .item .age { color: #a8b3ff; font-size: 12px; white-space: nowrap; }
+    .item .del {
+      margin-left: auto;
+      font-size: 13px;
+      color: #ff6b6b;
+      background: none;
+      border: none;
+      cursor: pointer;
+      padding: 0 6px;
+    }
+    .item .del:hover { color: #ff9090; }
+
+    .empty { padding: 28px 4px; color: #8b8fa3; }
+  </style>
+</head>
+<body>
+  <h1>Fridge</h1>
+
+  <form id="add">
+    <input id="name" type="text" placeholder="What went in?" autocomplete="off" autofocus>
+    <input id="date_in" type="date" required>
+    <button type="submit">Add</button>
+  </form>
+
+  <div id="banner" class="banner hidden"></div>
+  <main id="items"></main>
+  <div id="empty" class="empty">Nothing in the fridge.</div>
+
+  <script>
+    "use strict";
+    const itemsEl = document.getElementById("items");
+    const emptyEl = document.getElementById("empty");
+    const bannerEl = document.getElementById("banner");
+    const nameEl = document.getElementById("name");
+    const dateEl = document.getElementById("date_in");
+
+    // Default the date picker to today (local date).
+    dateEl.value = new Date().toLocaleDateString("sv");
+
+    function esc(s) {
+      const d = document.createElement("div");
+      d.textContent = s == null ? "" : String(s);
+      return d.innerHTML;
+    }
+
+    function ageLabel(days) {
+      if (days == null) return "";
+      if (days === 0) return "today";
+      if (days === 1) return "1 day";
+      return days + " days";
+    }
+
+    function dateDisplay(iso) {
+      const d = new Date(iso + "T00:00:00");
+      if (Number.isNaN(d.getTime())) return esc(iso || "");
+      return d.toLocaleDateString(undefined, {
+        weekday: "short", year: "numeric", month: "short", day: "numeric",
+      });
+    }
+
+    function api(path, opts) {
+      // Relative path: works on any mount prefix the serving host picks
+      // (a whole-vhost rewrite or a tool-prefix mount alike).
+      return fetch("api/" + path, opts);
+    }
+
+    async function load() {
+      let data;
+      try {
+        const resp = await api("items");
+        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        data = await resp.json();
+        bannerEl.classList.add("hidden");
+      } catch (err) {
+        bannerEl.textContent = "Could not load items: " + err.message;
+        bannerEl.classList.remove("hidden");
+        return;
+      }
+      render(data.items);
+    }
+
+    function render(items) {
+      itemsEl.textContent = "";
+      for (const it of items) {
+        const el = document.createElement("div");
+        el.className = "item";
+        el.innerHTML =
+          `<span class="n">${esc(it.name)}</span>` +
+          `<span class="meta">${dateDisplay(it.date_in)}</span>` +
+          `<span class="age">${esc(ageLabel(it.age_days))}</span>`;
+        const del = document.createElement("button");
+        del.className = "del";
+        del.textContent = "remove";
+        del.title = "Used up or thrown out";
+        del.addEventListener("click", async () => {
+          const resp = await api(
+            "items/" + encodeURIComponent(it.id) + "/delete",
+            { method: "POST" }
+          );
+          if (!resp.ok) {
+            const body = await resp.json().catch(() => ({}));
+            bannerEl.textContent = body.error || ("HTTP " + resp.status);
+            bannerEl.classList.remove("hidden");
+            return;
+          }
+          await load();
+        });
+        el.appendChild(del);
+        itemsEl.appendChild(el);
+      }
+      emptyEl.classList.toggle("hidden", items.length > 0);
+    }
+
+    document.getElementById("add").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const name = nameEl.value.trim();
+      if (!name) return;
+      const resp = await api("items", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, date_in: dateEl.value }),
+      });
+      if (!resp.ok) {
+        const body = await resp.json().catch(() => ({}));
+        bannerEl.textContent = body.error || ("HTTP " + resp.status);
+        bannerEl.classList.remove("hidden");
+        return;
+      }
+      nameEl.value = "";
+      bannerEl.classList.add("hidden");
+      await load();
+    });
+
+    load();
+  </script>
+</body>
+</html>
