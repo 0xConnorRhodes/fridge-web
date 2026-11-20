@@ -5,9 +5,9 @@ login, at a tool prefix the host chooses. Backed by the user's own
 CouchDB server (the `fridge` database by default).
 
 Minimal v1: add an item (name + date it went in), list items with age
-in days, remove an item. No expiry rules, no notifications, no
-quantities. The name + date_in shape is deliberately bare so a
-per-food-type aging view can be added later.
+in days, update an item's date in place, remove an item. No expiry
+rules, no notifications, no quantities. The name + date_in shape is
+deliberately bare so a per-food-type aging view can be added later.
 
 No app-level API key: the host's authentication fronts every path,
 on any mount. Server-side CouchDB access
@@ -121,4 +121,19 @@ def delete_item(item_id):
     if not doc or doc.get("type") != "fridge-item":
         return jsonify({"error": "not found"}), 404
     db.delete(item_id)
+    return jsonify({"status": "ok"})
+
+
+@app.route("/api/items/<item_id>/update", methods=["POST"])
+def update_item(item_id):
+    db = _db()
+    doc = db.get(item_id)
+    if not doc or doc.get("type") != "fridge-item":
+        return jsonify({"error": "not found"}), 404
+    body = request.get_json(silent=True) or {}
+    date_in = _parse_date((body.get("date_in") or "").strip())
+    if not date_in:
+        return jsonify({"error": "date_in must be a YYYY-MM-DD date"}), 400
+    doc["date_in"] = date_in.isoformat()
+    db.update(doc)
     return jsonify({"status": "ok"})

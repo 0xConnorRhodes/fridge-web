@@ -27,6 +27,7 @@ class FakeDB:
     def __init__(self, docs):
         self.docs = {d["_id"]: dict(d) for d in docs}
         self.inserted = []
+        self.updated = []
         self.deleted = []
 
     def all_docs(self):
@@ -41,6 +42,11 @@ class FakeDB:
         doc["_id"] = f"uuid-{len(self.inserted) + 1}"
         self.docs[doc["_id"]] = doc
         self.inserted.append(doc)
+        return doc
+
+    def update(self, doc):
+        self.docs[doc["_id"]] = dict(doc)
+        self.updated.append(doc["_id"])
         return doc
 
     def delete(self, doc_id):
@@ -125,6 +131,47 @@ def test_add_item_rejects_bad_date(client):
     assert r.status_code == 400
     r = tc.post("/api/items", json={"name": "eggs", "date_in": "not-a-date"})
     assert r.status_code == 400
+
+
+# ------------------------------------------------------------ update
+
+def test_update_item_changes_date_in_place(client):
+    tc, db = client
+    before = len(db.docs)
+    r = tc.post("/api/items/rice/update", json={"date_in": "2026-11-17"})
+    assert r.status_code == 200
+    assert r.get_json()["status"] == "ok"
+    assert db.updated == ["rice"]
+    assert len(db.docs) == before  # same document, no second entry
+    doc = db.docs["rice"]
+    assert doc["date_in"] == "2026-11-17"
+    assert doc["name"] == "white basmati rice"
+    assert doc["created_at"] == "2026-11-17T09:00:00.000Z"
+
+
+def test_update_item_missing(client):
+    tc, _ = client
+    r = tc.post("/api/items/nope/update", json={"date_in": "2026-11-17"})
+    assert r.status_code == 404
+
+
+def test_update_only_touches_fridge_items(client):
+    tc, db = client
+    db.docs["stray"] = {"_id": "stray", "type": "tab-group",
+                         "date_in": "2026-11-10"}
+    r = tc.post("/api/items/stray/update", json={"date_in": "2026-11-17"})
+    assert r.status_code == 404
+    assert db.docs["stray"]["date_in"] == "2026-11-10"
+
+
+def test_update_item_rejects_bad_date(client):
+    tc, db = client
+    r = tc.post("/api/items/rice/update", json={"date_in": "not-a-date"})
+    assert r.status_code == 400
+    r = tc.post("/api/items/rice/update", json={})
+    assert r.status_code == 400
+    assert db.docs["rice"]["date_in"] == "2026-11-15"
+    assert db.updated == []
 
 
 # ------------------------------------------------------------ remove

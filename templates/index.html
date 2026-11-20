@@ -68,16 +68,61 @@
     .item .n { color: #fff; }
     .item .meta { color: #8b8fa3; font-size: 12px; }
     .item .age { color: #a8b3ff; font-size: 12px; white-space: nowrap; }
-    .item .del {
-      margin-left: auto;
+    .item .upd, .item .del {
       font-size: 13px;
-      color: #ff6b6b;
       background: none;
       border: none;
       cursor: pointer;
       padding: 0 6px;
     }
+    .item .upd { margin-left: auto; color: #a8b3ff; }
+    .item .upd:hover { color: #c3cbff; }
+    .item .del { color: #ff6b6b; }
     .item .del:hover { color: #ff9090; }
+
+    #overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.55);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 10;
+    }
+    #overlay.hidden { display: none; }
+    .card {
+      background: #1a1d27;
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 8px;
+      padding: 16px;
+      width: 100%;
+      max-width: 320px;
+    }
+    .card h2 { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
+    .card .sub { color: #8b8fa3; font-size: 12px; margin-bottom: 12px; }
+    .card input {
+      font: inherit;
+      width: 100%;
+      padding: 7px 10px;
+      border: 1px solid rgba(255,255,255,0.15);
+      border-radius: 6px;
+      background: #0f1117;
+      color: #e4e6ed;
+      margin-bottom: 12px;
+    }
+    .card .row { display: flex; gap: 8px; justify-content: flex-end; }
+    .card button {
+      font: inherit;
+      padding: 7px 16px;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .card .confirm { background: #4a6df0; color: #fff; }
+    .card .confirm:hover { background: #5b7cf5; }
+    .card .cancel { background: none; color: #8b8fa3; }
+    .card .cancel:hover { color: #e4e6ed; }
 
     .empty { padding: 28px 4px; color: #8b8fa3; }
   </style>
@@ -92,6 +137,19 @@
   </form>
 
   <div id="banner" class="banner hidden"></div>
+
+  <div id="overlay" class="hidden">
+    <div class="card">
+      <h2 id="upd_name"></h2>
+      <div class="sub">Went into the fridge on</div>
+      <input id="upd_date" type="date" required>
+      <div class="row">
+        <button type="button" class="cancel" id="upd_cancel">Cancel</button>
+        <button type="button" class="confirm" id="upd_confirm">Update</button>
+      </div>
+    </div>
+  </div>
+
   <main id="items"></main>
   <div id="empty" class="empty">Nothing in the fridge.</div>
 
@@ -102,9 +160,16 @@
     const bannerEl = document.getElementById("banner");
     const nameEl = document.getElementById("name");
     const dateEl = document.getElementById("date_in");
+    const overlayEl = document.getElementById("overlay");
+    const updNameEl = document.getElementById("upd_name");
+    const updDateEl = document.getElementById("upd_date");
+
+    function todayLocal() {
+      return new Date().toLocaleDateString("sv");
+    }
 
     // Default the date picker to today (local date).
-    dateEl.value = new Date().toLocaleDateString("sv");
+    dateEl.value = todayLocal();
 
     function esc(s) {
       const d = document.createElement("div");
@@ -157,6 +222,12 @@
           `<span class="n">${esc(it.name)}</span>` +
           `<span class="meta">${dateDisplay(it.date_in)}</span>` +
           `<span class="age">${esc(ageLabel(it.age_days))}</span>`;
+        const upd = document.createElement("button");
+        upd.className = "upd";
+        upd.textContent = "update";
+        upd.title = "Change the date it went in";
+        upd.addEventListener("click", () => openUpdate(it));
+        el.appendChild(upd);
         const del = document.createElement("button");
         del.className = "del";
         del.textContent = "remove";
@@ -179,6 +250,50 @@
       }
       emptyEl.classList.toggle("hidden", items.length > 0);
     }
+
+    let editingId = null;
+
+    function openUpdate(it) {
+      editingId = it.id;
+      updNameEl.textContent = it.name;
+      // Default the calendar to today, so updating to today is one tap.
+      updDateEl.value = todayLocal();
+      overlayEl.classList.remove("hidden");
+    }
+
+    function closeUpdate() {
+      overlayEl.classList.add("hidden");
+      editingId = null;
+    }
+
+    document.getElementById("upd_cancel").addEventListener("click", closeUpdate);
+    overlayEl.addEventListener("click", (e) => {
+      if (e.target === overlayEl) closeUpdate();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && editingId) closeUpdate();
+    });
+
+    document.getElementById("upd_confirm").addEventListener("click", async () => {
+      if (!editingId || !updDateEl.value) return;
+      const resp = await api(
+        "items/" + encodeURIComponent(editingId) + "/update",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ date_in: updDateEl.value }),
+        }
+      );
+      closeUpdate();
+      if (!resp.ok) {
+        const body = await resp.json().catch(() => ({}));
+        bannerEl.textContent = body.error || ("HTTP " + resp.status);
+        bannerEl.classList.remove("hidden");
+        return;
+      }
+      bannerEl.classList.add("hidden");
+      await load();
+    });
 
     document.getElementById("add").addEventListener("submit", async (e) => {
       e.preventDefault();
