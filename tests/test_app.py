@@ -141,3 +141,15 @@ def test_index_page_serves(client):
     r = tc.get("/")
     assert r.status_code == 200
     assert b"Fridge" in r.data
+
+
+def test_index_page_serves_the_fridge_template_not_another_packages(client):
+    """Regression: the shared web-tools host mounts several blueprint
+    packages, and Flask resolves a bare "index.html" to the
+    first-registered blueprint that has one. The page must render
+    THIS package's template (the add-item placeholder only exists
+    here), not another package's.
+    """
+    tc, _ = client
+    r = tc.get("/")
+    assert b"What went in?" in r.data

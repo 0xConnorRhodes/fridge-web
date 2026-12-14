@@ -103,7 +103,12 @@ def _clean(doc):
 
 @bp.route("/")
 def index():
-    return render_template("index.html")
+    # Blueprint-qualified name: the shared host mounts several
+    # packages that each ship their own index.html, and Flask's
+    # template loader falls back to the first-registered blueprint
+    # that has the name. The prefix pins this route to THIS
+    # blueprint's template folder.
+    return render_template("fridge_web/index.html")
 
 
 @bp.route("/api/items")
