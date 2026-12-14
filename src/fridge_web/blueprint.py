@@ -1,42 +1,69 @@
 """Fridge: what food went into the fridge, and when.
 
-Served by the estate's shared web-tools host behind the host's own
-login, at a tool prefix the host chooses. Backed by the user's own
-CouchDB server (the `fridge` database by default).
-
-Minimal v1: add an item (name + date it went in), list items with age
-in days, update an item's date in place, remove an item. No expiry
+A minimal inventory tracker for a household: add an item (name + the
+date it went in), list items with age in days (longest in the fridge
+first), update an item's date in place, remove an item. No expiry
 rules, no notifications, no quantities. The name + date_in shape is
-deliberately bare so a per-food-type aging view can be added later.
+deliberately bare so a per-food-type aging view can be added later
+without a migration.
 
-No app-level API key: the host's authentication fronts every path,
-on any mount. Server-side CouchDB access
-uses credentials from the host environment (no defaults),
-like the other tools on the host.
+The shared web-tools host mounts this blueprint at a tool prefix; a
+whole-vhost rewrite in front of the host keeps browser URLs clean, so
+every frontend fetch is RELATIVE and the page works on any mount.
 
-Document shape per item:
-    {
-      "_id": "<couchdb uuid>",
-      "type": "fridge-item",
-      "name": "white basmati rice",
-      "date_in": "2026-11-15",                  # ISO date, the day it went in
-      "created_at": "2026-11-17T09:14:00.000Z"  # ISO, when the doc was written
-    }
+The browser never talks to CouchDB and never holds database keys:
+CouchDB access is server-side only (couch.py, credentials from the
+host environment, no defaults). Documents carry a "fridge-item" type
+so other tools can share the same database safely.
 """
 
+import logging
 import os
-import sys
 from datetime import date, datetime, timezone
 
-from flask import Flask, jsonify, render_template, request
+from flask import Blueprint, jsonify, render_template, request
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _couch import CouchDB  # noqa: E402
+from .couch import CouchDB
 
-app = Flask(__name__)
-app.json.ensure_ascii = False
+bp = Blueprint("fridge_web", __name__, template_folder="templates")
+
+# The package version, stamped on every response this blueprint
+# serves. The host deploys this package by fast-forwarding a serving
+# clone and restarting, so the header is the live version signal:
+# `curl -I` the page and compare with the repo.
+VERSION = "0.1.0"
+
+
+@bp.after_request
+def _version_header(response):
+    response.headers["X-Fridge-Web"] = VERSION
+    return response
+
+
+@bp.after_request
+def no_cache(response):
+    response.headers["Cache-Control"] = "no-cache"
+    return response
+
 
 DB_NAME = os.getenv("FRIDGE_DB", "fridge")
+
+log = logging.getLogger(__name__)
+if not logging.getLogger().handlers:
+    logging.basicConfig(level=logging.INFO)
+
+
+def register(host_app, url_prefix):
+    """Mount this tool on the shared web-tools host.
+
+    The mount contract: the host calls register() with its Flask app
+    and the URL prefix for this tool. The one host-level setting this
+    package depends on is unescaped UTF-8 JSON, which the standalone
+    app set for itself before the split; register() sets it on the
+    host so responses stay byte-identical.
+    """
+    host_app.json.ensure_ascii = False
+    host_app.register_blueprint(bp, url_prefix=url_prefix)
 
 
 def _db():
@@ -74,24 +101,18 @@ def _clean(doc):
     }
 
 
-@app.route("/")
+@bp.route("/")
 def index():
     return render_template("index.html")
 
 
-@app.after_request
-def no_cache(response):
-    response.headers["Cache-Control"] = "no-cache"
-    return response
-
-
-@app.route("/api/items")
+@bp.route("/api/items")
 def list_items():
     items = [_clean(doc) for doc in _items()]
     return jsonify({"total": len(items), "items": items})
 
 
-@app.route("/api/items", methods=["POST"])
+@bp.route("/api/items", methods=["POST"])
 def add_item():
     body = request.get_json(silent=True) or {}
     name = (body.get("name") or "").strip()
@@ -114,7 +135,7 @@ def add_item():
     return jsonify({"status": "ok", "id": doc["_id"]}), 201
 
 
-@app.route("/api/items/<item_id>/delete", methods=["POST"])
+@bp.route("/api/items/<item_id>/delete", methods=["POST"])
 def delete_item(item_id):
     db = _db()
     doc = db.get(item_id)
@@ -124,7 +145,7 @@ def delete_item(item_id):
     return jsonify({"status": "ok"})
 
 
-@app.route("/api/items/<item_id>/update", methods=["POST"])
+@bp.route("/api/items/<item_id>/update", methods=["POST"])
 def update_item(item_id):
     db = _db()
     doc = db.get(item_id)

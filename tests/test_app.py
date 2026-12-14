@@ -1,75 +1,3 @@
-import os
-import sys
-from datetime import date
-
-import pytest
-
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", ".."))
-
-import app as app_module  # noqa: E402
-
-TODAY = "2026-11-17"
-
-
-def item(_id, name, date_in, created_at="2026-11-17T09:00:00.000Z"):
-    return {
-        "_id": _id,
-        "_rev": "1-x",
-        "type": "fridge-item",
-        "name": name,
-        "date_in": date_in,
-        "created_at": created_at,
-    }
-
-
-class FakeDB:
-    def __init__(self, docs):
-        self.docs = {d["_id"]: dict(d) for d in docs}
-        self.inserted = []
-        self.updated = []
-        self.deleted = []
-
-    def all_docs(self):
-        return [dict(d) for d in self.docs.values()]
-
-    def get(self, doc_id):
-        doc = self.docs.get(doc_id)
-        return dict(doc) if doc else None
-
-    def insert(self, doc):
-        doc = dict(doc)
-        doc["_id"] = f"uuid-{len(self.inserted) + 1}"
-        self.docs[doc["_id"]] = doc
-        self.inserted.append(doc)
-        return doc
-
-    def update(self, doc):
-        self.docs[doc["_id"]] = dict(doc)
-        self.updated.append(doc["_id"])
-        return doc
-
-    def delete(self, doc_id):
-        doc = self.docs.pop(doc_id, None)
-        if doc:
-            self.deleted.append(doc_id)
-        return doc is not None
-
-
-@pytest.fixture
-def client(monkeypatch):
-    db = FakeDB([
-        item("rice", "white basmati rice", "2026-11-15"),
-        item("milk", "whole milk", "2026-11-17"),
-        # A stray doc with a different type — must never be listed.
-        item("other", "not food", "2026-11-10") | {"type": "something-else"},
-    ])
-    monkeypatch.setattr(app_module, "DB_NAME", "fridge")
-    monkeypatch.setattr(app_module, "_db", lambda: db)
-    monkeypatch.setattr(app_module, "_today", lambda: date(2026, 11, 17))
-    return app_module.app.test_client(), db
-
-
 # ------------------------------------------------------------ list
 
 def test_list_items_oldest_first_with_age(client):
@@ -89,9 +17,17 @@ def test_list_items_oldest_first_with_age(client):
 
 def test_list_skips_foreign_doc_types(client):
     tc, db = client
-    db.docs["other"] = {"_id": "other", "type": "tab-group", "name": "x"}
+    db.docs["other"] = {"_id": "other", "type": "non-food", "name": "x"}
     r = tc.get("/api/items")
     assert [i["id"] for i in r.get_json()["items"]] == ["rice", "milk"]
+
+
+def test_responses_carry_the_package_version(client):
+    tc, _ = client
+    from fridge_web import VERSION
+
+    r = tc.get("/api/items")
+    assert r.headers["X-Fridge-Web"] == VERSION
 
 
 # ------------------------------------------------------------ add
@@ -157,7 +93,7 @@ def test_update_item_missing(client):
 
 def test_update_only_touches_fridge_items(client):
     tc, db = client
-    db.docs["stray"] = {"_id": "stray", "type": "tab-group",
+    db.docs["stray"] = {"_id": "stray", "type": "non-food",
                          "date_in": "2026-11-10"}
     r = tc.post("/api/items/stray/update", json={"date_in": "2026-11-17"})
     assert r.status_code == 404
@@ -192,7 +128,7 @@ def test_delete_item_missing(client):
 
 def test_delete_only_touches_fridge_items(client):
     tc, db = client
-    db.docs["stray"] = {"_id": "stray", "type": "tab-group"}
+    db.docs["stray"] = {"_id": "stray", "type": "non-food"}
     r = tc.post("/api/items/stray/delete")
     assert r.status_code == 404
     assert "stray" in db.docs
